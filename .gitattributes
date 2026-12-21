@@ -1,0 +1,4 @@
+# Keep Linux line endings (LF) for ALL text files, even on Windows.
+# Docker builds, bash, and many Linux tools break or misbehave with Windows CRLF
+# (e.g. bash: $'\r': command not found). "text=auto" lets Git detect binary files itself.
+* text=auto eol=lf
