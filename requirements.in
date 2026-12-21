@@ -1,0 +1,7 @@
+# Runtime dependencies: what the app needs to RUN.
+# Edit this file, then regenerate the lock file (requirements.txt), see docs/01-app.md.
+#
+# Plain "uvicorn", not "uvicorn[standard]": fewer packages in the image means a shorter
+# SBOM and fewer things that can have a vulnerability (Step 3 and Step 2's Trivy scan).
+fastapi
+uvicorn

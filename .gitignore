@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local secrets and keys: never commit
+.env
+*.key
+cosign.key
+
+# Generated locally (SBOMs, scan reports); CI makes its own
+*.sbom.json
+*.spdx.json
+*.cdx.json
+trivy-*.json

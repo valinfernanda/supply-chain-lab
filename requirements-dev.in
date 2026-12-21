@@ -1,0 +1,8 @@
+# Development/test dependencies: only needed to TEST, never shipped in the production image.
+# -c = "constraint": reuse the exact versions already locked in requirements.txt.
+-c requirements.txt
+pytest
+# Linter + formatter (configured in ruff.toml)
+ruff
+# HTTP client used by FastAPI's TestClient
+httpx2

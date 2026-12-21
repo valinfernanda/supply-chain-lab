@@ -1,0 +1,11 @@
+# Files Docker must NOT send into the build (smaller, faster, no secrets by accident).
+.git
+.github
+docs
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.venv
+.env
+*.md
