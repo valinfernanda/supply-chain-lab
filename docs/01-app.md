@@ -184,6 +184,8 @@ docker run -d --name scl-test -p 127.0.0.1:8001:8000 supply-chain-lab:0.1.0
 
 ## ✅ Verify
 
+Short version of all checks for this step: [how-to-check.md, Step 1](how-to-check.md#step-1-the-app-the-tests-the-image).
+
 Wait ~20 seconds (the first health check runs after the `--start-period`), then:
 
 ```bash

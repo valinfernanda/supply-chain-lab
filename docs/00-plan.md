@@ -76,6 +76,9 @@ kubectl run fake --image=nginx                                            # ❌ 
 
 ## Rules for working on this repo
 
+- Every step adds its checks to [how-to-check.md](how-to-check.md): the commands to prove the
+  step works, and what you should see.
+
 - One step = one branch = one pull request.
 - Each step gets its own doc: Objective / Why / Concepts / Commands / Expected vs actual
   output / Verify / Troubleshooting, ending with a "Where are we now" diagram.
