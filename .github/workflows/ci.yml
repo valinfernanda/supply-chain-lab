@@ -1,0 +1,196 @@
+# =============================================================================
+# CI pipeline (Step 2): runs on every pull request and every push to main.
+#
+#   lint ────┐
+#   test ────┼──> build (image → Trivy gate → push to GHCR on main only)
+#   secrets ─┘
+#
+# Later steps add to the "build" job: SBOM (Step 3), signature (Step 4), provenance (Step 5).
+# Explained step by step in docs/02-ci.md.
+# =============================================================================
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button in the Actions tab
+
+# Least privilege: every job gets a READ-ONLY token unless it asks for more.
+permissions:
+  contents: read
+
+# A new push to the same branch/PR cancels the older, still-running pipeline.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository }} # ghcr.io/valinfernanda/supply-chain-lab
+  # Tool images pinned to exact versions (same versions as devops-project).
+  HADOLINT_IMAGE: hadolint/hadolint:v2.15.1
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1
+  TRIVY_IMAGE: aquasec/trivy:0.76.2
+
+jobs:
+  # ---------------------------------------------------------------------------
+  lint:
+    name: Lint (ruff + hadolint)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install ruff (exact version from the lock file)
+        run: pip install "$(grep -E '^ruff==' requirements-dev.txt)"
+
+      - name: ruff check (lint)
+        run: ruff check --output-format=github . # annotations appear on the PR's code lines
+
+      - name: ruff format --check
+        run: ruff format --check --diff .
+
+      - name: hadolint (Dockerfile)
+        run: docker run --rm -i "$HADOLINT_IMAGE" < Dockerfile
+
+  # ---------------------------------------------------------------------------
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Same "test" stage as on the laptop (docs/01-app.md): CI and laptop can't disagree.
+      - name: Build the test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: test
+          load: true # keep the image in the runner's Docker so the next step can run it
+          tags: supply-chain-lab:test
+          cache-from: type=gha,scope=test
+          cache-to: type=gha,scope=test,mode=max
+
+      - name: Run ruff + pytest inside it
+        run: docker run --rm supply-chain-lab:test
+
+  # ---------------------------------------------------------------------------
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history: a secret deleted later is still leaked in an old commit
+
+      - name: gitleaks (every commit)
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git /repo --no-banner --redact --verbose
+
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build, scan & publish image
+    needs: [lint, test, secrets]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # push to GitHub Container Registry
+      security-events: write # upload scan results to the repo's Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Tags: sha-<7 chars> (every build, never reused), plus "main" or "pr-<n>".
+      # No ":latest": a tag that moves can't tell you which build is running (Step 10 bans it).
+      - name: Compute image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=ref,event=pr
+
+      - name: Build runtime image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: runtime
+          load: true # build locally first; push only AFTER the scan passes
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            supply-chain-lab:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          # Build info for /version (docs/01-app.md). version = "main" or "pr-<n>" for now;
+          # real version numbers come with releases in Step 6.
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=runtime
+          cache-to: type=gha,scope=runtime,mode=max
+          # Always redo the "runtime" stage (its apt-get upgrade layer). A cached layer would
+          # keep OLD Debian packages and the Trivy gate would fail on already-fixed CVEs.
+          # The slow "builder" stage (pip install) stays cached.
+          no-cache-filters: runtime
+
+      - name: Smoke test - the image starts and answers
+        run: |
+          docker run -d --name smoke -p 8000:8000 supply-chain-lab:ci
+          for _ in $(seq 1 20); do # try for up to ~20 s while uvicorn starts
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/version
+          docker rm -f smoke
+
+      - name: Trivy image scan (gate) - fail on fixable HIGH/CRITICAL
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE"
+          image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 supply-chain-lab:ci
+
+      - name: Trivy SARIF report (for the Security tab)
+        if: always()
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY_IMAGE"
+          image --scanners vuln --severity HIGH,CRITICAL --format sarif --output /out/trivy.sarif supply-chain-lab:ci
+
+      - name: Upload SARIF to GitHub code scanning
+        if: always() && hashFiles('trivy.sarif') != ''
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }} # automatic, short-lived token; no secret to manage
+
+      - name: Push the scanned image (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push --all-tags "$IMAGE_NAME"
+
+      - name: Job summary
+        if: always()
+        env:
+          # Never paste ${{ }} values straight into a script: tags come from branch
+          # names, which an attacker could choose (script injection). Pass via env.
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Image"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+            if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              echo "Pushed to GHCR ✅"
+            else
+              echo "Not pushed (only pushes to main publish images)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
