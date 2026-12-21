@@ -190,6 +190,17 @@ so it is not the same id as your branch's last commit.)
 
 If they are the same, the image was built by the pipeline from that exact commit.
 
+Optional: the labels inside the published image, read from the registry:
+
+```bash
+docker buildx imagetools inspect ghcr.io/valinfernanda/supply-chain-lab:main \
+  --format '{{json .Image.Config.Labels}}'
+```
+
+You should see `org.opencontainers.image.revision` with the same 40-character commit id.
+(`docker image inspect` may print `null` for a pulled image on Docker Desktop; see
+[02-ci.md, Troubleshooting](02-ci.md#-troubleshooting-what-actually-happened).)
+
 ### 2f. Trivy results are in the Security tab
 
 Repo → **Security** → **Code scanning**. You should see the tool `trivy-image` and
