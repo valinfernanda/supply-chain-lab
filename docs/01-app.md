@@ -149,6 +149,22 @@ docker run --rm supply-chain-lab:test
 | `--target test` | stop at the `test` stage instead of building to the end |
 | `-q` | quiet: print only the image id |
 | `-t supply-chain-lab:test` | name the image |
+| `.` | look in this folder |
+
+**Why Docker for a test?** The tests need Python, pytest and FastAPI. Docker brings them, so
+nothing has to be installed on the laptop.
+
+**What does Docker read?** `docker build` looks for a file named `Dockerfile` by itself. The
+Dockerfile then does what I would type by hand:
+
+| By hand | In the Dockerfile (shortened) |
+|---|---|
+| `pip install -r requirements.txt` | `COPY requirements.txt` + `RUN pip install` |
+| `pip install -r requirements-dev.txt` | `COPY requirements-dev.txt` + `RUN pip install` |
+| have the code in the folder | `COPY . .` |
+| `ruff check .`, then `pytest` | `CMD ... ruff check . ... pytest -v` |
+
+`docker build` only **makes** the image. The tests start with `docker run`.
 
 **Actual output:**
 
