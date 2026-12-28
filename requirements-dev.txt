@@ -6,9 +6,9 @@ h11==0.16.0
     # via
     #   -c requirements.txt
     #   httpcore2
-httpcore2==2.18.1
+httpcore2==2.18.2
     # via httpx2
-httpx2==2.18.1
+httpx2==2.18.2
     # via -r requirements-dev.in
 idna==3.22
     # via
@@ -31,7 +31,3 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-typing-extensions==4.16.0
-    # via
-    #   -c requirements.txt
-    #   anyio
